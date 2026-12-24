@@ -10,6 +10,7 @@ import re
 import sqlite3
 import sys
 import time
+from email.utils import parsedate_to_datetime
 
 try:
     import tomllib                      # Python 3.11+
@@ -56,6 +57,19 @@ class AreaMatcher:
 
     def targets(self):
         return {name: t for name, _, t in self.areas}
+
+
+def retry_after(value, default=0):
+    """Seconds from a Retry-After header, which may be a number or an HTTP date."""
+    if not value:
+        return default
+    try:
+        return max(0, int(value))
+    except ValueError:
+        try:
+            return max(0, int(parsedate_to_datetime(value).timestamp() - time.time()))
+        except (TypeError, ValueError):
+            return default
 
 
 # ---------------------------------------------------------------- downloader
@@ -116,12 +130,13 @@ class Downloader:
 
     def get(self, url, **kw):
         """Rate-limited GET with retries; used for listings and API calls."""
+        kw.setdefault("timeout", 120)
         for attempt in range(self.max_attempts):
             self._wait()
             try:
-                r = self.http.get(url, timeout=kw.pop("timeout", 120), **kw)
+                r = self.http.get(url, **kw)
                 if r.status_code == 429 or r.status_code >= 500:
-                    delay = int(r.headers.get("Retry-After", 0) or 0) or min(300, 5 * 2 ** attempt)
+                    delay = retry_after(r.headers.get("Retry-After")) or min(300, 5 * 2 ** attempt)
                     print(f"  HTTP {r.status_code} on {url}; waiting {delay}s", file=sys.stderr)
                     time.sleep(delay)
                     continue
@@ -143,7 +158,7 @@ class Downloader:
         self._wait()
         r = self.http.get(url, stream=True, timeout=300, headers=headers, allow_redirects=True)
         if r.status_code == 429:
-            time.sleep(int(r.headers.get("Retry-After", 60) or 60))
+            time.sleep(retry_after(r.headers.get("Retry-After"), 60))
             raise IOError("rate limited (429)")
         if r.status_code == 416:            # range not satisfiable: start over
             part.unlink(missing_ok=True)

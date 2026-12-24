@@ -135,7 +135,8 @@ def main():
         r = state.execute("select next_line, done from files where path=?", (str(f.resolve()),)).fetchone()
         if r and r[1] and not a.files:
             continue
-        todo.append((f, r[0] if r else 0))
+        # a finished file that is named on the command line is indexed again from the top
+        todo.append((f, r[0] if r and not r[1] else 0))
     if not todo:
         print("Nothing new to index. (Pass a file explicitly to re-index it.)")
         return

@@ -32,7 +32,7 @@ def safe_extract(zpath):
     marker = out / ".extracted"
     if marker.exists():
         return 0
-    n = 0
+    n, seen = 0, set()
     try:
         with zipfile.ZipFile(zpath) as z:
             for info in z.infolist():
@@ -42,6 +42,11 @@ def safe_extract(zpath):
                 if name.suffix.lower() not in KEEP or ".." in name.parts or name.is_absolute():
                     continue
                 target = out / name.name          # flatten; spec zips hold 1-3 files
+                k = 1
+                while target in seen:             # same file name in two folders: keep both
+                    k += 1
+                    target = out / f"{name.stem}_{k}{name.suffix}"
+                seen.add(target)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with z.open(info) as src, open(target, "wb") as dst:
                     shutil.copyfileobj(src, dst)
@@ -57,7 +62,7 @@ def safe_extract(zpath):
 def unzip_all(root, delete):
     total = 0
     for _ in range(3):                             # handles zips inside zips
-        zips = [p for p in root.rglob("*.zip") if not (p.with_suffix("") / ".extracted").exists()]
+        zips = [p for p in root.rglob("*") if p.suffix.lower() == ".zip" and p.is_file() and not (p.with_suffix("") / ".extracted").exists()]
         # USPTO weekly zips live in downloads/, not corpus/, so they're never touched here
         if not zips:
             break
@@ -65,7 +70,8 @@ def unzip_all(root, delete):
             total += sum(ex.map(safe_extract, zips, chunksize=16))
         if delete:
             for z in zips:
-                z.unlink(missing_ok=True)
+                if (z.with_suffix("") / ".extracted").exists():   # keep archives that failed to unpack
+                    z.unlink(missing_ok=True)
     print(f"Unzipped {total} document files")
 
 
